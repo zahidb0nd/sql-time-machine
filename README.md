@@ -10,7 +10,7 @@ At every step, see exactly **which rows survived**, **which rows were dropped**,
 - Pure-JS tracing SQL engine (`engine.js`) supporting `SELECT`, `DISTINCT`, `INNER`/`LEFT JOIN ... ON`, `WHERE` (`=`, `!=`, `<`, `>`, `<=`, `>=`, `AND`, `OR`, `LIKE`, `IN`, `IS [NOT] NULL`), `GROUP BY`, `HAVING`, `COUNT`/`SUM`/`AVG`/`MIN`/`MAX`, `ORDER BY`, and `LIMIT`.
 - Keyboard-first timeline scrubber (`←` / `→` arrows + Auto-Play mode).
 - Built-in sample `users` and `orders` dataset + preset queries.
-- Runs completely offline in any browser — no server or database needed.
+- Runs completely offline in any browser - no server or database needed.
 
 ## Run Locally
 Open `index.html` in your browser, or run the unit tests:
