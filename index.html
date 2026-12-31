@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SQL Time Machine — Execution Phase Debugger</title>
+  <style>
+    :root {
+      --bg: #090d16; --panel: #111827; --border: #243044; --text: #e8eef7;
+      --muted: #8a9ab5; --accent: #38bdf8; --ok: #22c55e; --drop: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: Inter, system-ui, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
+    header { padding: 20px 28px; border-bottom: 1px solid var(--border); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    h1 { margin: 0; font-size: 22px; letter-spacing: -0.02em; }
+    .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+    main { max-width: 1180px; margin: 0 auto; padding: 22px 24px 60px; display: grid; gap: 18px; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+    .presets { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    button { background: #1c2638; color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 7px 12px; font-size: 12px; cursor: pointer; transition: 0.15s; }
+    button:hover { border-color: var(--accent); color: #fff; }
+    button.primary { background: var(--accent); color: #05131f; font-weight: 700; border-color: var(--accent); }
+    textarea { width: 100%; min-height: 108px; background: #0a0f1c; color: #dbeafe; border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; resize: vertical; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; }
+    .error { color: #fca5a5; background: rgba(239,68,68,0.12); border: 1px solid rgba(239,68,68,0.35); padding: 10px 12px; border-radius: 8px; font-size: 13px; display: none; margin-top: 10px; }
+    .timeline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .phase-btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 10px; font-weight: 600; }
+    .phase-btn.active { background: rgba(56,189,248,0.16); border-color: var(--accent); color: #7dd3fc; }
+    .pill { font-size: 11px; padding: 2px 6px; border-radius: 99px; background: #0a0f1c; color: var(--muted); }
+    .phase-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; align-items: center; margin-bottom: 12px; }
+    .clause { font-family: ui-monospace, monospace; background: #0a0f1c; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); font-size: 12px; color: #93c5fd; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+    th { color: var(--muted); font-weight: 600; background: #0d1422; position: sticky; top: 0; }
+    tr.dropped td { opacity: 0.52; text-decoration: line-through; background: rgba(239,68,68,0.06); }
+    tr.kept td:first-child { border-left: 3px solid var(--ok); }
+    tr.dropped td:first-child { border-left: 3px solid var(--drop); }
+    .note { font-size: 11px; color: var(--muted); text-decoration: none !important; opacity: 1 !important; }
+    .schema { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .badge-ok { color: #86efac; } .badge-drop { color: #fca5a5; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>SQL Time Machine</h1>
+      <div class="sub">Scrub backward & forward through logical SQL execution order — see every row survive or die.</div>
+    </div>
+    <div style="font-size:12px;color:var(--muted)">Keys: <code>←</code> / <code>→</code> step phases · <code>Space</code> play</div>
+  </header>
+
+  <main>
+    <div class="card">
+      <div class="presets">
+        <button data-q="0">City Revenue Leaderboard</button>
+        <button data-q="1">LEFT JOIN Unmatched Users</button>
+        <button data-q="2">DISTINCT Cities</button>
+        <button data-q="3">Paid Electronics Orders</button>
+      </div>
+      <textarea id="sql"></textarea>
+      <div class="controls">
+        <div>
+          <button class="primary" id="runBtn">Run & Trace Query</button>
+          <button id="prevBtn">← Prev Phase</button>
+          <button id="playBtn">▶ Auto-Play</button>
+          <button id="nextBtn">Next Phase →</button>
+        </div>
+        <span id="stepInfo" style="font-size:12px;color:var(--muted)"></span>
+      </div>
+      <div id="err" class="error"></div>
+    </div>
+
+    <div class="card">
+      <div class="timeline" id="timeline"></div>
+    </div>
+
+    <div class="card">
+      <div class="phase-header">
+        <div>
+          <strong id="phaseTitle" style="font-size:16px"></strong>
+          <div id="phaseSummary" class="sub"></div>
+        </div>
+        <div id="phaseClause" class="clause"></div>
+      </div>
+      <div class="table-wrap" id="tableWrap"></div>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 12px;font-size:14px;color:var(--muted)">Built-in Sample Tables (read-only)</h3>
+      <div class="schema" id="schemaPreview"></div>
+    </div>
+  </main>
+
+  <script src="./engine.js"></script>
+  <script>
+    const PRESETS = [
+      `SELECT u.city, COUNT(*) AS order_count, SUM(o.amount) AS revenue\nFROM users u\nINNER JOIN orders o ON u.id = o.user_id\nWHERE o.status = 'paid'\nGROUP BY u.city\nHAVING SUM(o.amount) >= 500\nORDER BY revenue DESC\nLIMIT 2`,
+      `SELECT u.name, u.city, o.category, o.amount\nFROM users u\nLEFT JOIN orders o ON u.id = o.user_id\nWHERE u.city = 'Bengaluru'\nORDER BY o.amount DESC`,
+      `SELECT DISTINCT city FROM users ORDER BY city ASC`,
+      `SELECT order_id, category, amount\nFROM orders\nWHERE status = 'paid' AND category = 'electronics'\nORDER BY amount DESC`,
+    ];
+
+    let trace = null;
+    let current = 0;
+    let timer = null;
+
+    const sqlEl = document.getElementById('sql');
+    const errEl = document.getElementById('err');
+    const tlEl = document.getElementById('timeline');
+    const tableWrap = document.getElementById('tableWrap');
+
+    sqlEl.value = PRESETS[0];
+
+    function renderSchema() {
+      const box = document.getElementById('schemaPreview');
+      box.innerHTML = Object.entries(SQLTimeMachine.SAMPLE_DB).map(([name, rows]) => {
+        const cols = Object.keys(rows[0]).join(', ');
+        return `<div style="background:#0a0f1c;border:1px solid var(--border);border-radius:10px;padding:12px;">
+          <strong>${name}</strong> <span style="color:var(--muted);font-size:12px">(${rows.length} rows)</span>
+          <div style="font-family:monospace;font-size:11.5px;color:#93c5fd;margin-top:6px">${cols}</div>
+        </div>`;
+      }).join('');
+    }
+
+    function runQuery() {
+      errEl.style.display = 'none';
+      try {
+        trace = SQLTimeMachine.executeWithTrace(sqlEl.value);
+        current = 0;
+        renderTimeline();
+        renderPhase();
+      } catch (e) {
+        errEl.textContent = e.message;
+        errEl.style.display = 'block';
+      }
+    }
+
+    function renderTimeline() {
+      tlEl.innerHTML = trace.steps.map((s, i) => `
+        <button class="phase-btn ${i === current ? 'active' : ''}" data-idx="${i}">
+          ${i + 1}. ${s.phase}
+          <span class="pill">${s.kept}${s.dropped ? ` / -${s.dropped}` : ''}</span>
+        </button>
+      `).join('');
+      tlEl.querySelectorAll('button').forEach((btn) => {
+        btn.onclick = () => { current = Number(btn.dataset.idx); renderTimeline(); renderPhase(); };
+      });
+    }
+
+    function renderPhase() {
+      const s = trace.steps[current];
+      document.getElementById('phaseTitle').textContent = `Phase ${current + 1}: ${s.phase}`;
+      document.getElementById('phaseSummary').innerHTML =
+        `${s.summary} · <span class="badge-ok">${s.kept} kept</span>` +
+        (s.dropped ? ` · <span class="badge-drop">${s.dropped} dropped</span>` : '');
+      document.getElementById('phaseClause').textContent = s.clause;
+      document.getElementById('stepInfo').textContent = `Step ${current + 1} of ${trace.steps.length}`;
+
+      if (!s.rows.length) {
+        tableWrap.innerHTML = '<div style="color:var(--muted);padding:12px">No rows in this phase.</div>';
+        return;
+      }
+      const cols = Array.from(new Set(s.rows.flatMap((r) => Object.keys(r.data))));
+      const thead = `<tr><th>Status</th>${cols.map((c) => `<th>${c}</th>`).join('')}<th>Trace Note</th></tr>`;
+      const tbody = s.rows.map((r) => {
+        const cls = r.status === 'dropped' ? 'dropped' : 'kept';
+        return `<tr class="${cls}">
+          <td class="note">${r.status === 'dropped' ? '✕ dropped' : '✓ kept'}</td>
+          ${cols.map((c) => `<td>${r.data[c] === null ? '<em style="color:var(--muted)">NULL</em>' : (r.data[c] ?? '')}</td>`).join('')}
+          <td class="note">${r.note}</td>
+        </tr>`;
+      }).join('');
+      tableWrap.innerHTML = `<table><thead>${thead}</thead><tbody>${tbody}</tbody></table>`;
+    }
+
+    document.querySelectorAll('[data-q]').forEach((b) => {
+      b.onclick = () => { sqlEl.value = PRESETS[Number(b.dataset.q)]; runQuery(); };
+    });
+    document.getElementById('runBtn').onclick = runQuery;
+    document.getElementById('prevBtn').onclick = () => { if (trace && current > 0) { current--; renderTimeline(); renderPhase(); } };
+    document.getElementById('nextBtn').onclick = () => { if (trace && current < trace.steps.length - 1) { current++; renderTimeline(); renderPhase(); } };
+    document.getElementById('playBtn').onclick = (e) => {
+      if (timer) { clearInterval(timer); timer = null; e.target.textContent = '▶ Auto-Play'; return; }
+      e.target.textContent = '⏸ Pause';
+      timer = setInterval(() => {
+        if (!trace) return;
+        current = (current + 1) % trace.steps.length;
+        renderTimeline(); renderPhase();
+      }, 1500);
+    };
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement === sqlEl) return;
+      if (e.key === 'ArrowRight' && trace && current < trace.steps.length - 1) { current++; renderTimeline(); renderPhase(); }
+      if (e.key === 'ArrowLeft' && trace && current > 0) { current--; renderTimeline(); renderPhase(); }
+    });
+
+    renderSchema();
+    runQuery();
+  </script>
+</body>
+</html>
